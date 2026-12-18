@@ -38,12 +38,22 @@ def fetch_cmc():
 
 def fetch_chart():
     data = get_json(f"https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail/chart?id={CMC_ID}&range=1D")
-    return [v["v"][0] for v in data["data"]["points"].values()][-96:]
+    points = sorted((int(ts), v["v"][0]) for ts, v in data["data"]["points"].items())
+    return points
+
+def pct_change_5m(points, price):
+    if not points:
+        return 0.0
+    target = points[-1][0] - 300
+    _, old = min(points, key=lambda x: abs(x[0] - target))
+    return (price / old - 1) * 100 if old else 0.0
 
 def make_card(quotes, handle):
     usd, idr = quotes["USD"], quotes["IDR"]
     price, pct24, pct1 = usd["price"], usd["percentChange24h"], usd["percentChange1h"]
-    pts = fetch_chart()
+    chart = fetch_chart()
+    pts = [p for _, p in chart][-96:]
+    pct5 = pct_change_5m(chart, price)
     W, H = 1280, 720
     img = Image.new("RGB", (W, H), (4, 18, 16))
     px = img.load()
@@ -81,29 +91,29 @@ def make_card(quotes, handle):
     d.text((214, 148), "HYPE / USD  •  Perpetual DEX", font=font(30, False), fill=(151, 252, 228))
     d.rounded_rectangle((1010, 88, 1184, 142), radius=27, fill=(151, 252, 228))
     centered(d, (1097, 115), "● LIVE", font(30), (7, 42, 36))
-    centered(d, (640, 318), f"${price:,.2f}", font(218), (255, 255, 255))
-    centered(d, (640, 448), f"Rp{idr['price']:,.0f}".replace(",", "."), font(58), (151, 252, 228))
+    centered(d, (640, 360), f"${price:,.2f}", font(218), (255, 255, 255))
     def chip(cx, label, value):
-        d.rounded_rectangle((cx-150, 492, cx+150, 562), radius=35,
+        d.rounded_rectangle((cx-150, 510, cx+150, 580), radius=35,
                             fill=(255, 255, 255, 24), outline=(151, 252, 228, 70), width=1)
-        centered(d, (cx, 527), f"{label}  {value:+.2f}%", font(32), (235, 255, 250))
-    chip(455, "1 JAM", pct1)
-    chip(825, "24 JAM", pct24)
+        centered(d, (cx, 545), f"{label}  {(0.0 if abs(value) < 0.005 else value):+.2f}%", font(29), (235, 255, 250))
+    chip(300, "5 MIN", pct5)
+    chip(640, "1 HOUR", pct1)
+    chip(980, "24 HOURS", pct24)
     x0, x1, y0, y1 = 110, 1170, 588, 648
     lo, hi = min(pts), max(pts)
     coords = [(x0+i*(x1-x0)/(len(pts)-1), y1-(p-lo)/((hi-lo) or 1)*(y1-y0)) for i, p in enumerate(pts)]
     d.line(coords, fill=(151, 252, 228), width=5, joint="curve")
     lx, ly = coords[-1]
     d.ellipse((lx-9, ly-9, lx+9, ly+9), fill=(255, 255, 255), outline=(151, 252, 228), width=4)
-    wib = datetime.now(timezone.utc) + timedelta(hours=7)
+    wib = datetime.now(timezone.utc)
     d.text((96, 662), handle, font=font(28), fill=(205, 245, 235))
-    txt = f"CoinMarketCap • {wib:%d %b %Y %H:%M} WIB"
+    txt = f"CoinMarketCap • {wib:%d %b %Y %H:%M} UTC"
     d.text((W-96-d.textlength(txt, font=font(28, False)), 662), txt,
            font=font(28, False), fill=(205, 245, 235))
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"hype-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.png"
     img.save(path, optimize=True)
-    return path
+    return path, pct5
 
 def send_photo(chat_id, photo, caption):
     token = os.environ.get("BOT_TOKEN", "").strip()
@@ -128,8 +138,9 @@ def main():
     ap.add_argument("--send", action="store_true")
     args = ap.parse_args()
     coin_data, quotes = fetch_cmc()
-    card = make_card(quotes, args.handle)
+    card, pct5 = make_card(quotes, args.handle)
     result = {"price_usd": quotes["USD"]["price"], "price_idr": quotes["IDR"]["price"],
+              "pct_5m": pct5, "pct_1h": quotes["USD"]["percentChange1h"],
               "pct_24h": quotes["USD"]["percentChange24h"], "card": str(card), "sent": False}
     if args.send:
         if not args.chat_id:
@@ -137,7 +148,7 @@ def main():
         arrow = "🟢" if quotes["USD"]["percentChange24h"] >= 0 else "🔴"
         resp = send_photo(args.chat_id, card,
                           f"{arrow} HYPE ${quotes['USD']['price']:,.2f} "
-                          f"({quotes['USD']['percentChange24h']:+.2f}% 24 jam) {args.handle}")
+                          f"({pct5:+.2f}% in 5 min, {quotes['USD']['percentChange24h']:+.2f}% in 24 hours) {args.handle}")
         result["sent"] = bool(resp.get("ok"))
         result["message_id"] = resp.get("result", {}).get("message_id")
     print(json.dumps(result))
