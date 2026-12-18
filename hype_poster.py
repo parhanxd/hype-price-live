@@ -151,6 +151,10 @@ def main():
                           f"({pct5:+.2f}% in 5 min, {quotes['USD']['percentChange24h']:+.2f}% in 24 hours) {args.handle}")
         result["sent"] = bool(resp.get("ok"))
         result["message_id"] = resp.get("result", {}).get("message_id")
+        result["chat_id"] = resp.get("result", {}).get("chat", {}).get("id")
+        result["chat_username"] = resp.get("result", {}).get("chat", {}).get("username")
+        if not resp.get("ok"):
+            raise RuntimeError(f"Telegram menolak kiriman: {resp.get('description')}")
     print(json.dumps(result))
 
 if __name__ == "__main__":
